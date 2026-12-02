@@ -9,51 +9,60 @@
   let activeTag = 'all';
   let searchQuery = '';
 
-  // Domestic High-Speed Mirror Lines for GitHub Pages (国内高速镜像源与自动容灾)
+  const GITHUB_REPO_URL = 'https://github.com/StarWhiteIsBusy/StarWhiteNote';
+  const GITHUB_OWNER_REPO = 'StarWhiteIsBusy/StarWhiteNote';
+
+  // Verified High-Speed Mirror Lines for GitHub Pages (实测可用的多线 CDN 加速与自动容灾)
   const MIRROR_NODES = [
     {
+      id: 'gcore-jsdelivr',
+      name: '🚀 极速节点 1 (jsDelivr GCore - 推荐)',
+      short: '🚀 极速节点 1 (推荐)',
+      desc: '亚洲/国内优选 CDN 节点，图片与文档秒开',
+      color: '#10b981',
+      buildRepoUrl: (relPath) => `https://gcore.jsdelivr.net/gh/${GITHUB_OWNER_REPO}@main/${relPath}`,
+      buildFullUrl: (fullUrl) => `https://gh-proxy.com/${fullUrl}`
+    },
+    {
+      id: 'testingcf-jsdelivr',
+      name: '⚡ 极速节点 2 (jsDelivr CF)',
+      short: '⚡ 极速节点 2',
+      desc: 'Cloudflare 边缘加速节点，稳定低延迟',
+      color: '#06b6d4',
+      buildRepoUrl: (relPath) => `https://testingcf.jsdelivr.net/gh/${GITHUB_OWNER_REPO}@main/${relPath}`,
+      buildFullUrl: (fullUrl) => `https://gh-proxy.com/${fullUrl}`
+    },
+    {
+      id: 'fastly-jsdelivr',
+      name: '🛡️ 备用节点 3 (jsDelivr Fastly)',
+      short: '🛡️ 备用节点 3',
+      desc: 'Fastly 全球分发网络，适合大文件下载',
+      color: '#8b5cf6',
+      buildRepoUrl: (relPath) => `https://fastly.jsdelivr.net/gh/${GITHUB_OWNER_REPO}@main/${relPath}`,
+      buildFullUrl: (fullUrl) => `https://gh-proxy.com/${fullUrl}`
+    },
+    {
       id: 'gh-proxy',
-      name: '🚀 极速镜像 1 (GH-Proxy 专线 - 推荐)',
-      short: '🚀 极速镜像 1 (推荐)',
-      desc: '专为国内网络优化，超快加载图片与高速下载附件，免翻墙秒开',
-      prefix: 'https://gh-proxy.com/',
-      color: '#10b981'
-    },
-    {
-      id: 'ghproxy-net',
-      name: '⚡ 极速镜像 2 (GHProxy.net 节点)',
-      short: '⚡ 极速镜像 2',
-      desc: '国内多线 CDN 节点加速，针对电信/移动深度优化',
-      prefix: 'https://ghproxy.net/',
-      color: '#06b6d4'
-    },
-    {
-      id: 'mirror-ghproxy',
-      name: '🛡️ 备用镜像 3 (Mirror.ghproxy)',
-      short: '🛡️ 备用镜像 3',
-      desc: '高可用稳定备用镜像代理节点',
-      prefix: 'https://mirror.ghproxy.com/',
-      color: '#8b5cf6'
-    },
-    {
-      id: 'akams',
-      name: '🚄 备用镜像 4 (Akams 镜像源)',
-      short: '🚄 备用镜像 4',
-      desc: '开源镜像加速通道，保障大文件下载顺畅',
-      prefix: 'https://github.akams.cn/',
-      color: '#f59e0b'
+      name: '🚄 备用节点 4 (GH-Proxy 专线)',
+      short: '🚄 备用节点 4',
+      desc: 'GitHub Raw 实时代理，适合刚上传的新文件',
+      color: '#f59e0b',
+      buildRepoUrl: (relPath) => `https://gh-proxy.com/https://raw.githubusercontent.com/${GITHUB_OWNER_REPO}/main/${relPath}`,
+      buildFullUrl: (fullUrl) => `https://gh-proxy.com/${fullUrl}`
     },
     {
       id: 'direct',
-      name: '🌐 GitHub 官方源 (直连模式)',
-      short: '🌐 官方直连',
-      desc: '直接连接 GitHub 官方原始服务器 (科学上网环境推荐)',
-      prefix: '',
-      color: '#94a3b8'
+      name: '🌐 本站源站直连',
+      short: '🌐 源站直连',
+      desc: '直接从 GitHub Pages 源站加载（最新最实时，适合科学上网）',
+      color: '#94a3b8',
+      buildRepoUrl: (relPath) => relPath,
+      buildFullUrl: (fullUrl) => fullUrl
     }
   ];
 
-  let currentMirrorId = localStorage.getItem('starwhite_mirror_id') || 'gh-proxy';
+  let savedMirrorId = localStorage.getItem('starwhite_mirror_id');
+  let currentMirrorId = MIRROR_NODES.some(m => m.id === savedMirrorId) ? savedMirrorId : 'gcore-jsdelivr';
 
   // --- DOM Elements ---
   const el = {
@@ -144,45 +153,108 @@
     renderNotes();
   }
 
+  function getOrderedMirrorNodes() {
+    const curIdx = MIRROR_NODES.findIndex(m => m.id === currentMirrorId);
+    if (curIdx <= 0) return MIRROR_NODES.slice();
+    return [MIRROR_NODES[curIdx], ...MIRROR_NODES.slice(0, curIdx), ...MIRROR_NODES.slice(curIdx + 1)];
+  }
+
+  function buildUrlForNode(rawUrl, node) {
+    if (!rawUrl || !node) return rawUrl || '';
+    if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+      return node.buildFullUrl ? node.buildFullUrl(rawUrl) : rawUrl;
+    }
+    const cleanRel = rawUrl.replace(/^\/+/, '');
+    return node.buildRepoUrl ? node.buildRepoUrl(cleanRel) : cleanRel;
+  }
+
   // Global automatic fallback if an image fails to load on the current mirror
   window.handleImageError = function (img) {
     const rawUrl = img.dataset.rawUrl;
     if (!rawUrl) return;
     let attempt = parseInt(img.dataset.attempt || '0', 10);
     attempt++;
-    if (attempt < MIRROR_NODES.length) {
+    const ordered = getOrderedMirrorNodes();
+    if (attempt < ordered.length) {
       img.dataset.attempt = attempt;
-      const node = MIRROR_NODES[attempt];
-      img.src = node.prefix ? `${node.prefix}${rawUrl}` : rawUrl;
+      img.src = buildUrlForNode(rawUrl, ordered[attempt]);
     }
   };
 
-  const GITHUB_REPO_URL = 'https://github.com/StarWhiteIsBusy/StarWhiteNote';
+  function getRawAssetPath(item) {
+    if (!item) return '';
+    if (typeof item === 'string') return item;
+    if (item.url) return item.url;
+    if (item.release) {
+      return `${GITHUB_REPO_URL}/releases/download/${encodeURIComponent(item.release)}/${encodeURIComponent(item.name)}`;
+    }
+    return `files/${item.name}`;
+  }
 
   function resolveAssetUrl(item) {
-    if (!item) return '';
+    const rawUrl = getRawAssetPath(item);
+    if (!rawUrl) return '';
+    const activeNode = MIRROR_NODES.find(m => m.id === currentMirrorId) || MIRROR_NODES[0];
+    return buildUrlForNode(rawUrl, activeNode);
+  }
 
-    let rawUrl = '';
-    if (item.url) {
-      rawUrl = item.url;
-    } else if (item.release) {
-      rawUrl = `${GITHUB_REPO_URL}/releases/download/${encodeURIComponent(item.release)}/${encodeURIComponent(item.name)}`;
+  async function fetchWithMirrorFallback(rawUrl, timeoutMs = 12000) {
+    const ordered = getOrderedMirrorNodes();
+    let lastErr = null;
+    for (const node of ordered) {
+      const targetUrl = buildUrlForNode(rawUrl, node);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(targetUrl, { signal: controller.signal });
+        clearTimeout(timer);
+        if (res.ok) return res;
+        lastErr = new Error(`HTTP ${res.status}`);
+      } catch (err) {
+        clearTimeout(timer);
+        lastErr = err;
+      }
+    }
+    throw lastErr || new Error('所有节点均加载失败');
+  }
+
+  async function smartDownloadFile(rawUrl, fileName, triggerBtn = null) {
+    if (!rawUrl) return;
+    const origHtml = triggerBtn ? triggerBtn.innerHTML : null;
+    if (triggerBtn) {
+      triggerBtn.style.pointerEvents = 'none';
+      triggerBtn.innerHTML = '<span>⏳</span> 下载中...';
     } else {
-      rawUrl = `files/${item.name}`;
+      showToast(`正在从加速节点下载: ${fileName}...`, 'info');
     }
 
-    // Relative local path in repository (e.g. notes/..., files/...)
-    if (rawUrl.startsWith('notes/') || rawUrl.startsWith('files/') || (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://'))) {
-      return rawUrl;
+    try {
+      const res = await fetchWithMirrorFallback(rawUrl, 15000);
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+      showToast(`下载完成: ${fileName}`, 'success');
+    } catch (err) {
+      console.warn('Blob download fallback to direct link:', err);
+      const a = document.createElement('a');
+      a.href = rawUrl;
+      a.download = fileName;
+      a.target = '_blank';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      if (triggerBtn && origHtml !== null) {
+        triggerBtn.style.pointerEvents = '';
+        triggerBtn.innerHTML = origHtml;
+      }
     }
-
-    // Full HTTP/HTTPS URLs (GitHub Releases download assets)
-    if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
-      const activeNode = MIRROR_NODES.find(m => m.id === currentMirrorId) || MIRROR_NODES[0];
-      return activeNode.prefix ? `${activeNode.prefix}${rawUrl}` : rawUrl;
-    }
-
-    return rawUrl;
   }
 
   function formatBytes(bytes) {
@@ -531,11 +603,24 @@
       el.notesList.innerHTML = '<div class="loading-placeholder">正在自动扫描 GitHub 目录检测新笔记...</div>';
     }
 
-    // 1. 优先读取静态 notes.json（速度最快，秒开）
+    // 1. 优先读取静态 notes.json（带超时与 CDN 镜像兜底）
     let loadedFromStatic = false;
     try {
-      const res = await fetch(`notes.json?_t=${Date.now()}`);
-      if (res.ok) {
+      let res = null;
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 8000);
+        res = await fetch(`notes.json?_t=${Date.now()}`, { signal: ctrl.signal });
+        clearTimeout(t);
+      } catch (_) {
+        res = null;
+      }
+
+      if (!res || !res.ok) {
+        res = await fetchWithMirrorFallback('notes.json', 8000);
+      }
+
+      if (res && res.ok) {
         const localNotes = await res.json();
         if (Array.isArray(localNotes) && localNotes.length > 0) {
           localNotes.forEach((n, idx) => {
@@ -552,9 +637,12 @@
       console.warn('Failed to load notes.json:', e);
     }
 
-    // 2. 无论静态是否成功，均实时调用 GitHub Tree API 自动检测是否有新文件夹上传！
+    // 2. 无论静态是否成功，均实时调用 GitHub Tree API 自动检测是否有新文件夹上传（5秒超时防卡死）
     try {
-      const treeRes = await fetch('https://api.github.com/repos/StarWhiteIsBusy/StarWhiteNote/git/trees/main?recursive=1');
+      const apiCtrl = new AbortController();
+      const apiTimer = setTimeout(() => apiCtrl.abort(), 5000);
+      const treeRes = await fetch('https://api.github.com/repos/StarWhiteIsBusy/StarWhiteNote/git/trees/main?recursive=1', { signal: apiCtrl.signal });
+      clearTimeout(apiTimer);
       if (treeRes.ok) {
         const treeData = await treeRes.json();
         if (Array.isArray(treeData.tree)) {
@@ -684,9 +772,9 @@
           <div class="note-card-images">
             ${displayImgs.map((img, idx) => {
               const imgUrl = resolveAssetUrl(img);
-              const rawUrl = img.url || (img.release ? `${GITHUB_REPO_URL}/releases/download/${encodeURIComponent(img.release)}/${encodeURIComponent(img.name)}` : `files/${img.name}`);
+              const rawUrl = getRawAssetPath(img);
               return `
-                <div class="note-thumb-wrapper preview-img-trigger" data-url="${escapeHTML(imgUrl)}" data-name="${escapeHTML(img.name)}" data-size="${img.size || ''}">
+                <div class="note-thumb-wrapper preview-img-trigger" data-url="${escapeHTML(imgUrl)}" data-raw-url="${escapeHTML(rawUrl)}" data-name="${escapeHTML(img.name)}" data-size="${img.size || ''}">
                   <img src="${escapeHTML(imgUrl)}" data-raw-url="${escapeHTML(rawUrl)}" data-attempt="0" onerror="handleImageError(this)" alt="${escapeHTML(img.name)}" loading="lazy">
                   ${idx === 2 && remaining > 0 ? `<div class="note-thumb-more">+${remaining}张图片</div>` : ''}
                 </div>
@@ -704,6 +792,7 @@
             ${n.files.map(doc => {
               const icon = getFileIcon(doc.name);
               const fileUrl = resolveAssetUrl(doc);
+              const rawUrl = getRawAssetPath(doc);
               const canPreview = isPreviewableFile(doc.name);
               return `
                 <div class="bound-doc-item">
@@ -716,11 +805,11 @@
                   </div>
                   <div class="bound-doc-actions">
                     ${canPreview ? `
-                      <button class="btn btn-xs btn-outline preview-doc-btn" data-url="${escapeHTML(fileUrl)}" data-name="${escapeHTML(doc.name)}" data-size="${doc.size || ''}" title="在线完整预览">
+                      <button class="btn btn-xs btn-outline preview-doc-btn" data-url="${escapeHTML(fileUrl)}" data-raw-url="${escapeHTML(rawUrl)}" data-name="${escapeHTML(doc.name)}" data-size="${doc.size || ''}" title="在线完整预览">
                         <span>👁️</span> 预览
                       </button>
                     ` : ''}
-                    <a class="btn btn-xs btn-primary download-doc-btn" href="${escapeHTML(fileUrl)}" download="${escapeHTML(doc.name)}" title="下载原文件">
+                    <a class="btn btn-xs btn-primary download-doc-btn" href="${escapeHTML(fileUrl)}" data-raw-url="${escapeHTML(rawUrl)}" data-name="${escapeHTML(doc.name)}" download="${escapeHTML(doc.name)}" title="下载原文件">
                       <span>⬇️</span> 下载
                     </a>
                   </div>
@@ -795,11 +884,19 @@
       };
     });
 
-    // 4. Document preview button
+    // 4. Document preview button & smart download button
     el.notesList.querySelectorAll('.preview-doc-btn').forEach(btn => {
       btn.onclick = (e) => {
         e.stopPropagation();
-        openFilePreview(btn.dataset.url, btn.dataset.name, btn.dataset.size);
+        openFilePreview(btn.dataset.url, btn.dataset.name, btn.dataset.size, btn.dataset.rawUrl);
+      };
+    });
+
+    el.notesList.querySelectorAll('.download-doc-btn').forEach(link => {
+      link.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        smartDownloadFile(link.dataset.rawUrl || link.getAttribute('href'), link.dataset.name || link.getAttribute('download'), link);
       };
     });
 
@@ -807,30 +904,58 @@
     el.notesList.querySelectorAll('.download-all-btn').forEach(btn => {
       btn.onclick = (e) => {
         e.stopPropagation();
-        downloadAllNoteFiles(btn.dataset.id);
+        downloadAllNoteFiles(btn.dataset.id, btn);
       };
     });
   }
 
-  // --- Download All files in a note sequentially ---
-  function downloadAllNoteFiles(noteId) {
+  // --- Download All files in a note (Zip package if JSZip ready, else sequential blob download) ---
+  async function downloadAllNoteFiles(noteId, triggerBtn = null) {
     const note = notes.find(n => n.id === noteId);
     if (!note) return;
     const all = [...(note.images || []), ...(note.files || [])];
     if (all.length === 0) return;
 
-    showToast(`开始下载本笔记的 ${all.length} 个文件...`, 'info');
-    all.forEach((f, idx) => {
-      setTimeout(() => {
-        const url = resolveAssetUrl(f);
+    if (typeof window.JSZip === 'function' && all.length > 1) {
+      const origHtml = triggerBtn ? triggerBtn.innerHTML : null;
+      if (triggerBtn) {
+        triggerBtn.disabled = true;
+        triggerBtn.innerHTML = '<span>⏳</span> 打包中...';
+      }
+      showToast(`正在从加速节点打包 ${all.length} 个资源...`, 'info');
+      try {
+        const zip = new window.JSZip();
+        await Promise.all(all.map(async (f) => {
+          const rawUrl = getRawAssetPath(f);
+          const res = await fetchWithMirrorFallback(rawUrl, 15000);
+          const blob = await res.blob();
+          zip.file(f.name, blob);
+        }));
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+        const zipUrl = URL.createObjectURL(zipBlob);
         const a = document.createElement('a');
-        a.href = url;
-        a.download = f.name;
+        a.href = zipUrl;
+        a.download = `${note.title}.zip`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-      }, idx * 400);
-    });
+        setTimeout(() => URL.revokeObjectURL(zipUrl), 10000);
+        showToast(`打包下载完成: ${note.title}.zip`, 'success');
+        return;
+      } catch (err) {
+        console.warn('Zip packaging failed, falling back to sequential download:', err);
+      } finally {
+        if (triggerBtn && origHtml !== null) {
+          triggerBtn.disabled = false;
+          triggerBtn.innerHTML = origHtml;
+        }
+      }
+    }
+
+    showToast(`开始下载本笔记的 ${all.length} 个文件...`, 'info');
+    for (const f of all) {
+      await smartDownloadFile(getRawAssetPath(f), f.name);
+    }
   }
 
   // --- Note Reader Modal ---
@@ -896,9 +1021,9 @@
       el.readerImageCount.textContent = note.images.length;
       el.readerImagesGrid.innerHTML = note.images.map(img => {
         const url = resolveAssetUrl(img);
-        const rawUrl = img.url || (img.release ? `${GITHUB_REPO_URL}/releases/download/${encodeURIComponent(img.release)}/${encodeURIComponent(img.name)}` : `files/${img.name}`);
+        const rawUrl = getRawAssetPath(img);
         return `
-          <div class="reader-img-card" data-url="${escapeHTML(url)}" data-name="${escapeHTML(img.name)}" data-size="${img.size || ''}" title="点击放大图片">
+          <div class="reader-img-card" data-url="${escapeHTML(url)}" data-raw-url="${escapeHTML(rawUrl)}" data-name="${escapeHTML(img.name)}" data-size="${img.size || ''}" title="点击放大图片">
             <img src="${escapeHTML(url)}" data-raw-url="${escapeHTML(rawUrl)}" data-attempt="0" onerror="handleImageError(this)" alt="${escapeHTML(img.name)}" loading="lazy">
             <div style="font-size:0.75rem; padding:0.25rem 0.5rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background:var(--bg-surface);">
               ${escapeHTML(img.name)} (${formatBytes(img.size)})
@@ -908,7 +1033,7 @@
       }).join('');
 
       el.readerImagesGrid.querySelectorAll('.reader-img-card').forEach(card => {
-        card.onclick = () => openFilePreview(card.dataset.url, card.dataset.name, card.dataset.size);
+        card.onclick = () => openFilePreview(card.dataset.url, card.dataset.name, card.dataset.size, card.dataset.rawUrl);
       });
     } else {
       el.readerImagesSection.style.display = 'none';
@@ -921,6 +1046,7 @@
       el.readerDocsList.innerHTML = note.files.map(doc => {
         const icon = getFileIcon(doc.name);
         const url = resolveAssetUrl(doc);
+        const rawUrl = getRawAssetPath(doc);
         const canPreview = isPreviewableFile(doc.name);
         return `
           <div class="bound-doc-item">
@@ -933,11 +1059,11 @@
             </div>
             <div class="bound-doc-actions">
               ${canPreview ? `
-                <button class="btn btn-xs btn-outline reader-preview-btn" data-url="${escapeHTML(url)}" data-name="${escapeHTML(doc.name)}" data-size="${doc.size || ''}">
+                <button class="btn btn-xs btn-outline reader-preview-btn" data-url="${escapeHTML(url)}" data-raw-url="${escapeHTML(rawUrl)}" data-name="${escapeHTML(doc.name)}" data-size="${doc.size || ''}">
                   <span>👁️</span> 在线预览
                 </button>
               ` : ''}
-              <a class="btn btn-xs btn-primary" href="${escapeHTML(url)}" download="${escapeHTML(doc.name)}">
+              <a class="btn btn-xs btn-primary reader-download-btn" href="${escapeHTML(url)}" data-raw-url="${escapeHTML(rawUrl)}" data-name="${escapeHTML(doc.name)}" download="${escapeHTML(doc.name)}">
                 <span>⬇️</span> 下载文件
               </a>
             </div>
@@ -946,7 +1072,14 @@
       }).join('');
 
       el.readerDocsList.querySelectorAll('.reader-preview-btn').forEach(btn => {
-        btn.onclick = () => openFilePreview(btn.dataset.url, btn.dataset.name, btn.dataset.size);
+        btn.onclick = () => openFilePreview(btn.dataset.url, btn.dataset.name, btn.dataset.size, btn.dataset.rawUrl);
+      });
+
+      el.readerDocsList.querySelectorAll('.reader-download-btn').forEach(link => {
+        link.onclick = (e) => {
+          e.preventDefault();
+          smartDownloadFile(link.dataset.rawUrl || link.getAttribute('href'), link.dataset.name || link.getAttribute('download'), link);
+        };
       });
     } else {
       el.readerAttachmentsSection.style.display = 'none';
@@ -995,11 +1128,11 @@
   // ========================================================
   // IMAGE VIEWER WITH SMOOTH WHEEL ZOOM & TOUCH PAN
   // ========================================================
-  function renderImagePreviewWithZoom(fileUrl, fileName) {
+  function renderImagePreviewWithZoom(fileUrl, fileName, rawUrl = '') {
     el.previewContainer.innerHTML = `
       <div class="image-zoom-container" id="imageZoomContainer">
         <div class="image-zoom-viewport" id="imageZoomViewport" title="支持鼠标滚轮缩放、按住鼠标拖拽、双击重置">
-          <img class="zoomable-image" id="zoomableImage" src="${fileUrl}" alt="${escapeHTML(fileName)}" draggable="false">
+          <img class="zoomable-image" id="zoomableImage" src="${escapeHTML(fileUrl)}" data-raw-url="${escapeHTML(rawUrl || fileUrl)}" data-attempt="0" onerror="handleImageError(this)" alt="${escapeHTML(fileName)}" draggable="false">
         </div>
         <div class="image-zoom-toolbar">
           <button class="zoom-btn" id="zoomOutBtn" title="缩小 (快捷键: -)">➖</button>
@@ -1155,16 +1288,11 @@
     }
   }
 
-  async function openFilePreview(fileUrl, fileName, fileSize = '') {
+  async function openFilePreview(fileUrl, fileName, fileSize = '', rawUrl = '') {
+    const rawTarget = rawUrl || fileUrl;
     // 严格限制: 仅图片、文档 (docx/pptx/xlsx/pdf) 和 md 文件允许弹窗预览
     if (!isPreviewableFile(fileName)) {
-      const a = document.createElement('a');
-      a.href = fileUrl;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      showToast(`该格式不支持在线预览，已直接开始下载: ${fileName}`);
+      smartDownloadFile(rawTarget, fileName);
       return;
     }
 
@@ -1174,6 +1302,10 @@
     el.previewFileSize.textContent = fileSize ? formatBytes(fileSize) : '';
     el.previewDownloadBtn.href = fileUrl;
     el.previewDownloadBtn.setAttribute('download', fileName);
+    el.previewDownloadBtn.onclick = (e) => {
+      e.preventDefault();
+      smartDownloadFile(rawTarget, fileName, el.previewDownloadBtn);
+    };
 
     const ext = fileName.split('.').pop().toLowerCase();
     const isOffice = ['docx', 'doc', 'pptx', 'ppt', 'xlsx', 'xls', 'csv'].includes(ext);
@@ -1287,7 +1419,7 @@
 
     // 3. IMAGES (JPG, PNG, GIF, WEBP, SVG)
     if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) {
-      renderImagePreviewWithZoom(fileUrl, fileName);
+      renderImagePreviewWithZoom(fileUrl, fileName, rawTarget);
       return;
     }
 
